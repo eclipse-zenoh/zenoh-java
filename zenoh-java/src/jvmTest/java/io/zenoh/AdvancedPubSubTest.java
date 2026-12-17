@@ -140,10 +140,11 @@ public class AdvancedPubSubTest {
     public void historyReplaysTheRequestedTailBeforeLiveSamples() throws Exception {
         var pubOptions = new AdvancedPublisherOptions();
         pubOptions.setCacheConfig(new CacheConfig(3));
-        pubOptions.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(100)));
+        pubOptions.setSampleMissDetection(new MissDetectionConfig(
+                new HeartbeatMode.PeriodicHeartbeat(Duration.ofMillis(100))));
         pubOptions.setPublisherDetection(true);
         var subOptions = new AdvancedSubscriberOptions();
-        subOptions.setHistoryConfig(new HistoryConfig(true, 2L, 60.0));
+        subOptions.setHistoryConfig(new HistoryConfig(true, 2L, 60.5));
         subOptions.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.Heartbeat(), Duration.ofMinutes(1)));
         subOptions.setQueryTimeout(Duration.ofSeconds(2));
         subOptions.setSubscriberDetection(true);
@@ -168,7 +169,8 @@ public class AdvancedPubSubTest {
     public void matchingAndDiscoveryFollowTheirOwners() throws Exception {
         var options = new AdvancedPublisherOptions();
         options.setPublisherDetection(true);
-        options.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.SporadicHeartbeat(250)));
+        options.setSampleMissDetection(new MissDetectionConfig(
+                new HeartbeatMode.SporadicHeartbeat(Duration.ofMillis(250))));
         var publisher = session.declareAdvancedPublisher(key, options);
         assertFalse(publisher.getMatchingStatus());
         var matching = publisher.declareMatchingListener();
@@ -307,9 +309,10 @@ public class AdvancedPubSubTest {
                 ", connect: {endpoints: ['" + endpoint + "'], retry: {period_init_ms: 100, period_max_ms: 250}}}");
         var pubOptions = new AdvancedPublisherOptions();
         pubOptions.setCacheConfig(new CacheConfig(2));
-        pubOptions.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(100)));
+        var period = Duration.ofMillis(100);
+        pubOptions.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(period)));
         var recovery = new AdvancedSubscriberOptions();
-        recovery.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.PeriodicQuery(100)));
+        recovery.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.PeriodicQuery(period)));
         var heartbeat = new AdvancedSubscriberOptions();
         heartbeat.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.Heartbeat()));
 
@@ -351,12 +354,25 @@ public class AdvancedPubSubTest {
     }
 
     @Test
+    public void heartbeatAndRecoveryRejectPeriodsOutsideTheMillisecondRange() {
+        var pub = new AdvancedPublisherOptions();
+        var sub = new AdvancedSubscriberOptions();
+        for (var period : new Duration[] {
+                Duration.ofMillis(-1), Duration.ZERO, Duration.ofNanos(999_999), Duration.ofSeconds(Long.MAX_VALUE)
+        }) {
+            pub.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(period)));
+            assertThrows(ZError.class, () -> session.declareAdvancedPublisher(key, pub));
+            pub.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.SporadicHeartbeat(period)));
+            assertThrows(ZError.class, () -> session.declareAdvancedPublisher(key, pub));
+            sub.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.PeriodicQuery(period)));
+            assertThrows(ZError.class, () -> session.declareAdvancedSubscriber(key, sub));
+        }
+    }
+
+    @Test
     public void invalidOptionsFailBeforeUnsignedConversion() throws Exception {
         var pub = new AdvancedPublisherOptions();
         pub.setCacheConfig(new CacheConfig(-1));
-        assertThrows(ZError.class, () -> session.declareAdvancedPublisher(key, pub));
-        pub.setCacheConfig(null);
-        pub.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(0)));
         assertThrows(ZError.class, () -> session.declareAdvancedPublisher(key, pub));
 
         var sub = new AdvancedSubscriberOptions();
@@ -365,8 +381,6 @@ public class AdvancedPubSubTest {
         sub.setHistoryConfig(new HistoryConfig(false, null, Double.NaN));
         assertThrows(ZError.class, () -> session.declareAdvancedSubscriber(key, sub));
         sub.setHistoryConfig(null);
-        sub.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.PeriodicQuery(0)));
-        assertThrows(ZError.class, () -> session.declareAdvancedSubscriber(key, sub));
         sub.setRecoveryConfig(new RecoveryConfig(null, Duration.ofMillis(-1)));
         assertThrows(ZError.class, () -> session.declareAdvancedSubscriber(key, sub));
         sub.setRecoveryConfig(null);

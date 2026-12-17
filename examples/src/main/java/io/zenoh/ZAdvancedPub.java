@@ -24,6 +24,7 @@ import io.zenoh.pubsub.AdvancedPublisherOptions;
 import io.zenoh.pubsub.PutOptions;
 import picocli.CommandLine;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
 
@@ -65,7 +66,8 @@ public class ZAdvancedPub implements Callable<Integer> {
         var options = new AdvancedPublisherOptions();
         options.setEncoding(Encoding.ZENOH_STRING);
         options.setCacheConfig(new CacheConfig(history));
-        options.setSampleMissDetection(new MissDetectionConfig(new HeartbeatMode.PeriodicHeartbeat(500)));
+        options.setSampleMissDetection(new MissDetectionConfig(
+                new HeartbeatMode.PeriodicHeartbeat(Duration.ofMillis(500))));
         options.setPublisherDetection(true);
 
         try (var session = Zenoh.open(config);

@@ -41,14 +41,17 @@ data class CacheConfig @JvmOverloads constructor(
     )
 }
 
-/** How often an advanced publisher announces its last sequence number. */
+/**
+ * How often an advanced publisher announces its last sequence number.
+ * The [period] must be at least one millisecond. The native binding uses whole milliseconds.
+ */
 @Unstable
-sealed class HeartbeatMode(val milliseconds: Long) {
-    /** Send a heartbeat every [milliseconds] after the first publication. */
-    class PeriodicHeartbeat(milliseconds: Long) : HeartbeatMode(milliseconds)
+sealed class HeartbeatMode(val period: Duration) {
+    /** Send a heartbeat every [period] after the first publication. */
+    class PeriodicHeartbeat(period: Duration) : HeartbeatMode(period)
 
-    /** Send a heartbeat only if the sequence number changed during the interval. */
-    class SporadicHeartbeat(milliseconds: Long) : HeartbeatMode(milliseconds)
+    /** Send a heartbeat only if the sequence number changed during the last [period]. */
+    class SporadicHeartbeat(period: Duration) : HeartbeatMode(period)
 }
 
 /**
@@ -60,7 +63,7 @@ data class MissDetectionConfig(var heartbeat: HeartbeatMode? = null) {
     internal fun toJni(): JniMissDetectionConfig {
         val mode = heartbeat
         return JniMissDetectionConfig(
-            mode?.milliseconds?.positive("Heartbeat interval"),
+            mode?.period?.positiveMillis("Heartbeat interval"),
             mode is HeartbeatMode.SporadicHeartbeat
         )
     }
@@ -69,7 +72,8 @@ data class MissDetectionConfig(var heartbeat: HeartbeatMode? = null) {
 /**
  * Request cached samples when subscribing. Enable [detectLatePublishers] to request
  * history from publishers advertising themselves after subscription as well.
- * Omit [maxSamples] or [maxAgeSeconds] to leave that limit unbounded.
+ * [maxAgeSeconds] accepts fractional seconds. Omit [maxSamples] or [maxAgeSeconds]
+ * to leave that limit unbounded.
  */
 @Unstable
 data class HistoryConfig @JvmOverloads constructor(
@@ -89,8 +93,11 @@ data class HistoryConfig @JvmOverloads constructor(
 /** Additional ways to detect the loss of the last sample from a publisher. */
 @Unstable
 sealed class RecoveryMode {
-    /** Query the publisher's cache every [milliseconds]. */
-    class PeriodicQuery(val milliseconds: Long) : RecoveryMode()
+    /**
+     * Query the publisher's cache every [period]. The period must be at least
+     * one millisecond. The native binding uses whole milliseconds.
+     */
+    class PeriodicQuery(val period: Duration) : RecoveryMode()
 
     /** Listen for the publisher's periodic or sporadic heartbeats. */
     class Heartbeat : RecoveryMode()
@@ -109,7 +116,7 @@ data class RecoveryConfig @JvmOverloads constructor(
     internal fun toJni(): JniRecoveryConfig {
         val recovery = when (val selected = mode) {
             is RecoveryMode.PeriodicQuery -> JniRecoveryMode.PeriodicQueries(
-                selected.milliseconds.positive("Recovery query interval")
+                selected.period.positiveMillis("Recovery query interval")
             )
             is RecoveryMode.Heartbeat -> JniRecoveryMode.Heartbeat
             null -> null
