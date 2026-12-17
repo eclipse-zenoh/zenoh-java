@@ -108,6 +108,26 @@ or
 java -jar ZSub.jar -k demo/example/test
 ```
 
+### ZAdvancedPub and ZAdvancedSub
+
+Start the publisher and let it publish several numbered samples. It advertises
+itself, caches the last five samples and sends a heartbeat every 500 ms.
+
+```bash
+java -jar ZAdvancedPub.jar --history 5
+```
+
+In another terminal, start the subscriber. It requests cached history before
+continuing with live samples. It also reports publisher arrivals and departures,
+uses heartbeats to request missing samples and prints any gaps it cannot recover.
+
+```bash
+java -jar ZAdvancedSub.jar
+```
+
+Both examples use the unstable Advanced Pub/Sub API. The publisher enables
+sample miss detection, which supplies the sequence numbers used by the cache.
+
 ### ZGet
 
 Sends a query message for a selector.

@@ -34,6 +34,8 @@ dependencies {
 
 tasks {
     val examples = listOf(
+        "ZAdvancedPub",
+        "ZAdvancedSub",
         "ZBytesExamples",
         "ZDelete",
         "ZGet",
@@ -78,13 +80,10 @@ tasks {
 
     examples.forEach { example ->
         register(example, JavaExec::class) {
-            dependsOn(":zenoh-java:buildZenohFlatJni")
             description = "Run the $example example"
             mainClass.set("io.zenoh.$example")
+            // The runtime dependency supplies the JNI library for both Maven and composite builds.
             classpath(sourceSets["main"].runtimeClasspath)
-            val zenohPaths = "../zenoh-flat-jni/target/release"
-            val defaultJvmArgs = arrayListOf("-Djava.library.path=$zenohPaths")
-            jvmArgs(defaultJvmArgs)
         }
     }
 }
