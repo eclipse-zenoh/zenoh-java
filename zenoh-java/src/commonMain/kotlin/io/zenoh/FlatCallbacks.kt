@@ -14,11 +14,13 @@
 
 package io.zenoh
 
+import io.zenoh.annotations.Unstable
 import io.zenoh.bytes.Encoding
 import io.zenoh.bytes.ZBytes
 import io.zenoh.config.EntityGlobalId
 import io.zenoh.config.WhatAmI
 import io.zenoh.config.ZenohId
+import io.zenoh.pubsub.Miss
 import io.zenoh.query.Query
 import io.zenoh.query.Reply
 import io.zenoh.sample.Sample
@@ -41,6 +43,12 @@ internal fun sampleCallbackOf(
 ): io.zenoh.jni.sample.SampleCallback =
     io.zenoh.jni.sample.SampleCallback { keStr, payloadH, encId, encSchema, kindInt, timestamp, express, prioInt, ccInt, attachH, reliabilityInt, sourceInfo ->
         f(Sample.fromParts(keStr, payloadH, encId, encSchema, kindInt, timestamp, express, prioInt, ccInt, attachH, reliabilityInt, sourceInfo))
+    }
+
+@OptIn(Unstable::class)
+internal fun sampleMissCallbackOf(f: (Miss) -> Unit): io.zenoh.jni.pubsub.MissCallback =
+    io.zenoh.jni.pubsub.MissCallback { miss ->
+        f(Miss(EntityGlobalId(ZenohId(miss.source.zid), miss.source.eid.toUInt()), miss.nb))
     }
 
 internal fun queryCallbackOf(

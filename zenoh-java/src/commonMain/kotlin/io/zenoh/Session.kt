@@ -27,9 +27,12 @@ import io.zenoh.config.ZenohId
 import io.zenoh.exceptions.ZError
 import io.zenoh.exceptions.throwZError
 import io.zenoh.exceptions.throwZError0
+import io.zenoh.ext.positiveMillis
 import io.zenoh.handlers.BlockingQueueHandler
 import io.zenoh.handlers.Callback
 import io.zenoh.handlers.Handler
+import io.zenoh.jni.VoidCallback
+import io.zenoh.jni.pubsub.AdvancedSubscriber as JniAdvancedSubscriber
 import io.zenoh.keyexpr.KeyExpr
 import io.zenoh.jni.query.Selector as JniSelector
 import io.zenoh.keyexpr.jniSel
@@ -54,6 +57,8 @@ import java.util.concurrent.LinkedBlockingDeque
  *
  * A session is typically associated with declarations such as [Publisher]s, [Subscriber]s, or [Queryable]s, which are
  * declared using [declarePublisher], [declareSubscriber], and [declareQueryable], respectively.
+ * Use [declareAdvancedPublisher] and [declareAdvancedSubscriber] for cached history,
+ * sample miss detection, retransmission and discovery.
  * Other operations such as simple Put, Get or Delete can be performed from a session using [put], [get] and [delete].
  *
  * Sessions are open upon creation and can be closed manually by calling [close]. Alternatively, the session will be
@@ -69,13 +74,14 @@ import java.util.concurrent.LinkedBlockingDeque
  */
 class Session private constructor(private val config: Config) : AutoCloseable {
 
+    @Volatile
     internal var zSession: io.zenoh.jni.session.Session? = null
 
     // Subscribers and Queryables that keep running despite losing references to them.
-    private var strongDeclarations = mutableListOf<SessionDeclaration>()
+    private val strongDeclarations = mutableListOf<SessionDeclaration>()
 
     // Publishers and queriers that shouldn't be kept alive when losing all references to them.
-    private var weakDeclarations = mutableListOf<WeakReference<SessionDeclaration>>()
+    private val weakDeclarations = mutableListOf<WeakReference<SessionDeclaration>>()
 
     companion object {
 
@@ -105,18 +111,37 @@ class Session private constructor(private val config: Config) : AutoCloseable {
      * as part of closing it.
      */
     override fun close() {
-        strongDeclarations.removeIf {
-            it.undeclare()
-            true
+        // Stop accepting declarations before undeclaring anything. A handler's
+        // onClose may call back into this session, so run it outside the lock.
+        val session = synchronized(this) {
+            val current = zSession ?: return
+            zSession = null
+            current
         }
-
-        weakDeclarations.removeIf {
-            it.get()?.undeclare()
-            true
+        try {
+            strongDeclarations.forEach { it.undeclare() }
+            weakDeclarations.forEach { it.get()?.undeclare() }
+        } finally {
+            strongDeclarations.clear()
+            weakDeclarations.clear()
+            session.close()
         }
+    }
 
-        zSession?.close()
-        zSession = null
+    private fun <T : SessionDeclaration> track(declaration: T, weak: Boolean = false): T {
+        synchronized(this) {
+            if (zSession != null) {
+                if (weak) {
+                    weakDeclarations.add(WeakReference(declaration))
+                } else {
+                    strongDeclarations.add(declaration)
+                }
+                return declaration
+            }
+        }
+        // The native declaration completed concurrently with session shutdown.
+        declaration.undeclare()
+        throw sessionClosedException
     }
 
     /**
@@ -153,6 +178,39 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     @Throws(ZError::class)
     fun declarePublisher(keyExpr: KeyExpr, publisherOptions: PublisherOptions = PublisherOptions()): Publisher {
         return resolvePublisher(keyExpr, publisherOptions)
+    }
+
+    /**
+     * Declare a publisher with optional caching, sample miss detection and discovery.
+     * A cache requires sample miss detection or session timestamping.
+     *
+     * ```java
+     * var options = new AdvancedPublisherOptions();
+     * options.setCacheConfig(new CacheConfig(10));
+     * options.setSampleMissDetection(new MissDetectionConfig());
+     * try (var publisher = session.declareAdvancedPublisher(keyExpr, options)) {
+     *     publisher.put("Hello");
+     * }
+     * ```
+     */
+    @Unstable
+    @JvmOverloads
+    @Throws(ZError::class)
+    fun declareAdvancedPublisher(
+        keyExpr: KeyExpr, options: AdvancedPublisherOptions = AdvancedPublisherOptions()
+    ): AdvancedPublisher {
+        val session = zSession ?: throw sessionClosedException
+        val encoding = options.encoding
+        val qos = QoS(options.congestionControl, options.priority, options.express)
+        val detection = options.sampleMissDetection?.toJni()
+        val cache = options.cacheConfig?.toJni()
+        val handle = session.declareAdvancedPublisher(
+            keyExpr.jniSel, keyExpr.jniStr, keyExpr.cloneHandle(),
+            encoding.jniSel, encoding.jniId, encoding.jniSchema, encoding.jniHandle,
+            qos.congestionControl.jni, qos.priority.jni, qos.express, options.reliability.jni,
+            detection, options.publisherDetection, cache, throwZError0, throwZError
+        )
+        return track(AdvancedPublisher(keyExpr, qos, encoding, handle), weak = true)
     }
 
     /**
@@ -248,6 +306,49 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     @Throws(ZError::class)
     fun declareSubscriber(keyExpr: KeyExpr, callback: Callback<Sample>): CallbackSubscriber {
         return resolveSubscriberWithCallback(keyExpr, callback)
+    }
+
+    /**
+     * Subscribe with optional history and recovery. The receiver queues samples
+     * and ends with an empty Optional when the subscription closes.
+     *
+     * ```java
+     * var options = new AdvancedSubscriberOptions();
+     * options.setHistoryConfig(new HistoryConfig());
+     * try (var subscriber = session.declareAdvancedSubscriber(keyExpr, options)) {
+     *     subscriber.getReceiver().take().ifPresent(System.out::println);
+     * }
+     * ```
+     */
+    @Unstable
+    @JvmOverloads
+    @Throws(ZError::class)
+    fun declareAdvancedSubscriber(
+        keyExpr: KeyExpr, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
+    ): HandlerAdvancedSubscriber<BlockingQueue<Optional<Sample>>> =
+        declareAdvancedSubscriber(keyExpr, BlockingQueueHandler(LinkedBlockingDeque()), options)
+
+    /** Deliver historical, recovered and live samples to [callback]. */
+    @Unstable
+    @JvmOverloads
+    @Throws(ZError::class)
+    fun declareAdvancedSubscriber(
+        keyExpr: KeyExpr, callback: Callback<Sample>, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
+    ): CallbackAdvancedSubscriber = resolveAdvancedSubscriber(keyExpr, options, callback) {
+        CallbackAdvancedSubscriber(keyExpr, it)
+    }
+
+    /** Deliver samples to [handler] and call [Handler.onClose] when the subscription ends. */
+    @Unstable
+    @JvmOverloads
+    @Throws(ZError::class)
+    fun <R> declareAdvancedSubscriber(
+        keyExpr: KeyExpr, handler: Handler<Sample, R>, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
+    ): HandlerAdvancedSubscriber<R> {
+        val receiver = handler.receiver()
+        return resolveAdvancedSubscriber(keyExpr, options, handler::handle, handler::onClose) {
+            HandlerAdvancedSubscriber(keyExpr, it, receiver)
+        }
     }
 
     /**
@@ -402,8 +503,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             // compact, so the handle is worth holding.
             KeyExpr(keyExpr, zSession.declareKeyexpr(keyExpr, throwZError0, throwZError))
         }
-        strongDeclarations.add(keyexpr)
-        return keyexpr
+        return track(keyexpr)
     }
 
     /**
@@ -625,8 +725,29 @@ class Session private constructor(private val config: Config) : AutoCloseable {
                 zPublisher,
             )
         }
-        weakDeclarations.add(WeakReference(publisher))
-        return publisher
+        return track(publisher, weak = true)
+    }
+
+    @OptIn(Unstable::class)
+    private inline fun <S : AdvancedSubscriber> resolveAdvancedSubscriber(
+        keyExpr: KeyExpr,
+        options: AdvancedSubscriberOptions,
+        callback: Callback<Sample>,
+        onClose: VoidCallback = VoidCallback {},
+        wrap: (JniAdvancedSubscriber) -> S
+    ): S {
+        val session = zSession ?: throw sessionClosedException
+        val history = options.historyConfig?.toJni()
+        val recovery = options.recoveryConfig?.toJni()
+        val timeout = options.queryTimeout?.positiveMillis("Query timeout")
+        val handle = session.declareAdvancedSubscriber(
+            keyExpr.jniSel, keyExpr.jniStr, keyExpr.cloneHandle(),
+            sampleCallbackOf(callback::run), onClose,
+            history, recovery, timeout, options.subscriberDetection, throwZError0, throwZError
+        )
+        val subscriber = wrap(handle)
+        track(subscriber.declaration)
+        return subscriber
     }
 
     @Throws(ZError::class)
@@ -643,8 +764,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             )
             HandlerSubscriber(keyExpr, zSubscriber, handler.receiver())
         }
-        strongDeclarations.add(subscriber)
-        return subscriber
+        return track(subscriber)
     }
 
     @Throws(ZError::class)
@@ -661,8 +781,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             )
             CallbackSubscriber(keyExpr, zSubscriber)
         }
-        strongDeclarations.add(subscriber)
-        return subscriber
+        return track(subscriber)
     }
 
     @Throws(ZError::class)
@@ -680,8 +799,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             )
             HandlerQueryable(keyExpr, zQueryable, handler.receiver())
         }
-        strongDeclarations.add(queryable)
-        return queryable
+        return track(queryable)
     }
 
     @Throws(ZError::class)
@@ -699,8 +817,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             )
             CallbackQueryable(keyExpr, zQueryable)
         }
-        strongDeclarations.add(queryable)
-        return queryable
+        return track(queryable)
     }
 
     @OptIn(Unstable::class)
@@ -731,8 +848,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
                 zQuerier
             )
         }
-        weakDeclarations.add(WeakReference(querier))
-        return querier
+        return track(querier, weak = true)
     }
 
     @Throws(ZError::class)

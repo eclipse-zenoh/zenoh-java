@@ -70,7 +70,7 @@ sealed class Subscriber(
 ) : AutoCloseable, SessionDeclaration {
 
     fun isValid(): Boolean {
-        return zSubscriber != null
+        return zSubscriber?.isClosed() == false
     }
 
     override fun undeclare() {
