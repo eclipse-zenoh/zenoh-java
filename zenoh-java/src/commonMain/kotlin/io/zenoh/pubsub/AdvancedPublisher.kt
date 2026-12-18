@@ -30,6 +30,7 @@ import io.zenoh.handlers.MatchingCallback
 import io.zenoh.handlers.MatchingHandler
 import io.zenoh.jni.VoidCallback
 import io.zenoh.jni.pubsub.AdvancedPublisher as JniAdvancedPublisher
+import io.zenoh.jni.pubsub.MatchingListener as JniMatchingListener
 import io.zenoh.keyexpr.KeyExpr
 import io.zenoh.qos.QoS
 import io.zenoh.session.SessionDeclaration
@@ -85,24 +86,27 @@ class AdvancedPublisher internal constructor(
 
     /** Queue matching changes, followed by an empty Optional when the listener closes. */
     @Throws(ZError::class)
-    fun declareMatchingListener(): MatchingListener<BlockingQueue<Optional<Boolean>>> {
+    fun declareMatchingListener(): HandlerMatchingListener<BlockingQueue<Optional<Boolean>>> {
         val queue = LinkedBlockingDeque<Optional<Boolean>>()
-        return listen({ queue.add(Optional.of(it)) }, { queue.add(Optional.empty()) }, queue)
+        val listener = listen({ queue.add(Optional.of(it)) }, { queue.add(Optional.empty()) })
+        return HandlerMatchingListener(listener, queue)
     }
 
     /** Invoke [callback] when the matching status changes. */
     @Throws(ZError::class)
-    fun declareMatchingListener(callback: MatchingCallback): MatchingListener<Void?> =
-        listen(callback, {}, null)
+    fun declareMatchingListener(callback: MatchingCallback): CallbackMatchingListener =
+        CallbackMatchingListener(listen(callback))
 
     /** Send matching changes to [handler] and notify it when the listener closes. */
     @Throws(ZError::class)
-    fun <R> declareMatchingListener(handler: MatchingHandler<R>): MatchingListener<R> =
-        listen(handler::handle, handler::onClose, handler.receiver())
+    fun <R> declareMatchingListener(handler: MatchingHandler<R>): HandlerMatchingListener<R> {
+        val receiver = handler.receiver()
+        return HandlerMatchingListener(listen(handler::handle, handler::onClose), receiver)
+    }
 
-    private fun <R> listen(callback: MatchingCallback, onClose: VoidCallback, receiver: R): MatchingListener<R> {
+    private fun listen(callback: MatchingCallback, onClose: VoidCallback = VoidCallback {}): JniMatchingListener {
         val listener = publisher.declareMatchingListener(callback::run, onClose, throwZError0, throwZError)
-        return MatchingListener(declaration.track(listener), receiver)
+        return declaration.track(listener)
     }
 
     /** Receive matching changes until this publisher closes. */

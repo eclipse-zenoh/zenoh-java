@@ -24,6 +24,7 @@ import io.zenoh.handlers.Callback
 import io.zenoh.handlers.Handler
 import io.zenoh.jni.VoidCallback
 import io.zenoh.jni.pubsub.AdvancedSubscriber as JniAdvancedSubscriber
+import io.zenoh.jni.pubsub.SampleMissListener as JniSampleMissListener
 import io.zenoh.jni.pubsub.Subscriber as JniSubscriber
 import io.zenoh.keyexpr.KeyExpr
 import io.zenoh.sample.Sample
@@ -38,12 +39,12 @@ import java.util.concurrent.LinkedBlockingDeque
  * A subscription with optional history, recovery and discovery. The declaring
  * [Session] keeps it active until either the subscription or the session closes.
  *
- * @property receiver The queue or custom handler's receiver, or null for a callback.
+ * [CallbackAdvancedSubscriber] delivers samples to a callback.
+ * [HandlerAdvancedSubscriber] exposes the receiver of the default or custom handler.
  */
 @Unstable
-class AdvancedSubscriber<R> internal constructor(
+sealed class AdvancedSubscriber(
     val keyExpr: KeyExpr,
-    val receiver: R,
     private val subscriber: JniAdvancedSubscriber
 ) : SessionDeclaration, AutoCloseable {
     @get:JvmSynthetic
@@ -51,26 +52,26 @@ class AdvancedSubscriber<R> internal constructor(
 
     /** Queue sample misses, followed by an empty Optional when the listener closes. */
     @Throws(ZError::class)
-    fun declareSampleMissListener(): SampleMissListener<BlockingQueue<Optional<Miss>>> =
+    fun declareSampleMissListener(): HandlerSampleMissListener<BlockingQueue<Optional<Miss>>> =
         declareSampleMissListener(BlockingQueueHandler(LinkedBlockingDeque()))
 
     /** Report gaps in the sequence from publishers with sample miss detection enabled. */
     @Throws(ZError::class)
-    fun declareSampleMissListener(callback: Callback<Miss>): SampleMissListener<Void?> =
-        listenForMisses(callback, {}, null)
+    fun declareSampleMissListener(callback: Callback<Miss>): CallbackSampleMissListener =
+        CallbackSampleMissListener(listenForMisses(callback))
 
     /** Send sample misses to [handler] and notify it when the listener closes. */
     @Throws(ZError::class)
-    fun <T> declareSampleMissListener(handler: Handler<Miss, T>): SampleMissListener<T> =
-        listenForMisses(handler::handle, handler::onClose, handler.receiver())
+    fun <R> declareSampleMissListener(handler: Handler<Miss, R>): HandlerSampleMissListener<R> {
+        val receiver = handler.receiver()
+        return HandlerSampleMissListener(listenForMisses(handler::handle, handler::onClose), receiver)
+    }
 
-    private fun <T> listenForMisses(
-        callback: Callback<Miss>, onClose: VoidCallback, receiver: T
-    ): SampleMissListener<T> {
+    private fun listenForMisses(callback: Callback<Miss>, onClose: VoidCallback = VoidCallback {}): JniSampleMissListener {
         val listener = subscriber.declareSampleMissListener(
             sampleMissCallbackOf(callback::run), onClose, throwZError0, throwZError
         )
-        return SampleMissListener(declaration.track(listener), receiver)
+        return declaration.track(listener)
     }
 
     /** Receive sample misses until this subscriber closes. */
@@ -140,3 +141,15 @@ class AdvancedSubscriber<R> internal constructor(
     override fun undeclare() = declaration.undeclare()
     override fun close() = undeclare()
 }
+
+/** Delivers historical, recovered and live samples to a callback. */
+@Unstable
+class CallbackAdvancedSubscriber internal constructor(
+    keyExpr: KeyExpr, subscriber: JniAdvancedSubscriber
+) : AdvancedSubscriber(keyExpr, subscriber)
+
+/** Provides the default sample queue or a custom handler's [receiver]. */
+@Unstable
+class HandlerAdvancedSubscriber<R> internal constructor(
+    keyExpr: KeyExpr, subscriber: JniAdvancedSubscriber, val receiver: R
+) : AdvancedSubscriber(keyExpr, subscriber)

@@ -28,7 +28,13 @@ import io.zenoh.handlers.MatchingHandler;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.pubsub.AdvancedPublisherOptions;
 import io.zenoh.pubsub.AdvancedSubscriberOptions;
+import io.zenoh.pubsub.CallbackAdvancedSubscriber;
+import io.zenoh.pubsub.CallbackMatchingListener;
+import io.zenoh.pubsub.CallbackSampleMissListener;
 import io.zenoh.pubsub.DeleteOptions;
+import io.zenoh.pubsub.HandlerAdvancedSubscriber;
+import io.zenoh.pubsub.HandlerMatchingListener;
+import io.zenoh.pubsub.HandlerSampleMissListener;
 import io.zenoh.pubsub.Miss;
 import io.zenoh.pubsub.PutOptions;
 import io.zenoh.qos.CongestionControl;
@@ -219,9 +225,30 @@ public class AdvancedPubSubTest {
     }
 
     @Test
+    public void callbackDeclarationsHaveNoReceiver() throws Exception {
+        var samples = new LinkedBlockingQueue<Sample>();
+        var changes = new LinkedBlockingQueue<Boolean>();
+        try (var publisher = session.declareAdvancedPublisher(key);
+             CallbackMatchingListener matching = publisher.declareMatchingListener(changes::add);
+             CallbackAdvancedSubscriber subscriber = session.declareAdvancedSubscriber(key, samples::add);
+             CallbackSampleMissListener misses = subscriber.declareSampleMissListener(miss -> {})) {
+            assertThrows(NoSuchMethodException.class, () -> subscriber.getClass().getMethod("getReceiver"));
+            assertThrows(NoSuchMethodException.class, () -> matching.getClass().getMethod("getReceiver"));
+            assertThrows(NoSuchMethodException.class, () -> misses.getClass().getMethod("getReceiver"));
+            assertTrue(next(changes));
+            publisher.put("callback");
+            assertEquals(ZBytes.from("callback"), next(samples).getPayload());
+            subscriber.close();
+            assertFalse(misses.isValid());
+            assertFalse(next(changes));
+        }
+    }
+
+    @Test
     public void sessionClosesHandlersAndListenersExactlyOnce() throws Exception {
         var handler = new RecordingHandler<Sample>();
-        var subscriber = session.declareAdvancedSubscriber(key, handler);
+        HandlerAdvancedSubscriber<BlockingQueue<Optional<Sample>>> subscriber =
+                session.declareAdvancedSubscriber(key, handler);
         assertSame(handler.receiver(), subscriber.getReceiver());
         var misses = subscriber.declareSampleMissListener();
         var background = new RecordingHandler<Miss>();
@@ -266,7 +293,8 @@ public class AdvancedPubSubTest {
         };
         try (var subscriber = session.declareSubscriber(key);
              var publisher = session.declareAdvancedPublisher(key)) {
-            var listener = publisher.declareMatchingListener(handler);
+            HandlerMatchingListener<BlockingQueue<Optional<Boolean>>> listener =
+                    publisher.declareMatchingListener(handler);
             assertSame(changes, listener.getReceiver());
             assertEquals(Optional.of(true), next(changes));
             publisher.close();
@@ -315,6 +343,7 @@ public class AdvancedPubSubTest {
         recovery.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.PeriodicQuery(period)));
         var heartbeat = new AdvancedSubscriberOptions();
         heartbeat.setRecoveryConfig(new RecoveryConfig(new RecoveryMode.Heartbeat()));
+        var missHandler = new RecordingHandler<Miss>();
 
         try (var router = Zenoh.open(routerConfig);
              var sender = Zenoh.open(clientConfig);
@@ -323,8 +352,11 @@ public class AdvancedPubSubTest {
              var matches = publisher.declareMatchingListener();
              var reporting = receiver.declareAdvancedSubscriber(key);
              var misses = reporting.declareSampleMissListener();
+             HandlerSampleMissListener<BlockingQueue<Optional<Miss>>> handledMisses =
+                     reporting.declareSampleMissListener(missHandler);
              var recovering = receiver.declareAdvancedSubscriber(key, recovery);
              var listening = receiver.declareAdvancedSubscriber(key, heartbeat)) {
+            assertSame(missHandler.receiver(), handledMisses.getReceiver());
             var reported = new LinkedBlockingQueue<Miss>();
             reporting.declareBackgroundSampleMissListener(reported::add);
             assertEquals(Optional.of(true), next(matches.getReceiver()));
@@ -343,6 +375,7 @@ public class AdvancedPubSubTest {
                 assertEquals(ZBytes.from("missed"), next(listening.getReceiver()).orElseThrow().getPayload());
                 publisher.put("after");
                 var miss = next(misses.getReceiver()).orElseThrow();
+                assertEquals(miss, next(handledMisses.getReceiver()).orElseThrow());
                 assertEquals(miss, next(reported));
                 assertEquals(1L, miss.getNb());
                 assertEquals(sender.info().zid(), miss.getSource().getZid());

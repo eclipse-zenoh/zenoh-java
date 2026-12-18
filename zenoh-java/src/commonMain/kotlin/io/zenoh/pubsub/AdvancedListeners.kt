@@ -27,27 +27,41 @@ import io.zenoh.session.SessionDeclaration
 @Unstable
 data class Miss(val source: EntityGlobalId, val nb: Long) : ZenohType
 
-/** A [MatchingListener] receives changes in an [AdvancedPublisher]'s matching status. */
+/** A listener for changes in an [AdvancedPublisher]'s matching status. */
 @Unstable
-class MatchingListener<R> internal constructor(
-    private val listener: JniMatchingListener,
-    val receiver: R
-) : SessionDeclaration, AutoCloseable {
+sealed class MatchingListener(private val listener: JniMatchingListener) : SessionDeclaration, AutoCloseable {
     fun isValid(): Boolean = !listener.isClosed()
     override fun undeclare() = listener.close()
     override fun close() = undeclare()
 }
 
+/** Delivers matching changes to a callback. */
+@Unstable
+class CallbackMatchingListener internal constructor(listener: JniMatchingListener) : MatchingListener(listener)
+
+/** Provides the default queue or the custom matching handler's [receiver]. */
+@Unstable
+class HandlerMatchingListener<R> internal constructor(
+    listener: JniMatchingListener, val receiver: R
+) : MatchingListener(listener)
+
 /** A listener for [Miss] events from publishers that enabled sample miss detection. */
 @Unstable
-class SampleMissListener<R> internal constructor(
-    private val listener: JniSampleMissListener,
-    val receiver: R
-) : SessionDeclaration, AutoCloseable {
+sealed class SampleMissListener(private val listener: JniSampleMissListener) : SessionDeclaration, AutoCloseable {
     fun isValid(): Boolean = !listener.isClosed()
     override fun undeclare() = listener.close()
     override fun close() = undeclare()
 }
+
+/** Delivers [Miss] events to a callback. */
+@Unstable
+class CallbackSampleMissListener internal constructor(listener: JniSampleMissListener) : SampleMissListener(listener)
+
+/** Provides the default queue or the custom sample miss handler's [receiver]. */
+@Unstable
+class HandlerSampleMissListener<R> internal constructor(
+    listener: JniSampleMissListener, val receiver: R
+) : SampleMissListener(listener)
 
 // A listener can be closed independently or by its owner. The session can keep
 // the native declaration alive without retaining a closed receiver's queue.

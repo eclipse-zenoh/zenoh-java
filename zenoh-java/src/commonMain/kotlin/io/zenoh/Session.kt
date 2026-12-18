@@ -32,6 +32,7 @@ import io.zenoh.handlers.BlockingQueueHandler
 import io.zenoh.handlers.Callback
 import io.zenoh.handlers.Handler
 import io.zenoh.jni.VoidCallback
+import io.zenoh.jni.pubsub.AdvancedSubscriber as JniAdvancedSubscriber
 import io.zenoh.keyexpr.KeyExpr
 import io.zenoh.jni.query.Selector as JniSelector
 import io.zenoh.keyexpr.jniSel
@@ -324,7 +325,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     @Throws(ZError::class)
     fun declareAdvancedSubscriber(
         keyExpr: KeyExpr, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
-    ): AdvancedSubscriber<BlockingQueue<Optional<Sample>>> =
+    ): HandlerAdvancedSubscriber<BlockingQueue<Optional<Sample>>> =
         declareAdvancedSubscriber(keyExpr, BlockingQueueHandler(LinkedBlockingDeque()), options)
 
     /** Deliver historical, recovered and live samples to [callback]. */
@@ -333,7 +334,9 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     @Throws(ZError::class)
     fun declareAdvancedSubscriber(
         keyExpr: KeyExpr, callback: Callback<Sample>, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
-    ): AdvancedSubscriber<Void?> = resolveAdvancedSubscriber(keyExpr, options, callback, {}, null)
+    ): CallbackAdvancedSubscriber = resolveAdvancedSubscriber(keyExpr, options, callback) {
+        CallbackAdvancedSubscriber(keyExpr, it)
+    }
 
     /** Deliver samples to [handler] and call [Handler.onClose] when the subscription ends. */
     @Unstable
@@ -341,8 +344,12 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     @Throws(ZError::class)
     fun <R> declareAdvancedSubscriber(
         keyExpr: KeyExpr, handler: Handler<Sample, R>, options: AdvancedSubscriberOptions = AdvancedSubscriberOptions()
-    ): AdvancedSubscriber<R> =
-        resolveAdvancedSubscriber(keyExpr, options, handler::handle, handler::onClose, handler.receiver())
+    ): HandlerAdvancedSubscriber<R> {
+        val receiver = handler.receiver()
+        return resolveAdvancedSubscriber(keyExpr, options, handler::handle, handler::onClose) {
+            HandlerAdvancedSubscriber(keyExpr, it, receiver)
+        }
+    }
 
     /**
      * Declare a [Queryable] on the session.
@@ -722,13 +729,13 @@ class Session private constructor(private val config: Config) : AutoCloseable {
     }
 
     @OptIn(Unstable::class)
-    private fun <R> resolveAdvancedSubscriber(
+    private inline fun <S : AdvancedSubscriber> resolveAdvancedSubscriber(
         keyExpr: KeyExpr,
         options: AdvancedSubscriberOptions,
         callback: Callback<Sample>,
-        onClose: VoidCallback,
-        receiver: R
-    ): AdvancedSubscriber<R> {
+        onClose: VoidCallback = VoidCallback {},
+        wrap: (JniAdvancedSubscriber) -> S
+    ): S {
         val session = zSession ?: throw sessionClosedException
         val history = options.historyConfig?.toJni()
         val recovery = options.recoveryConfig?.toJni()
@@ -738,7 +745,7 @@ class Session private constructor(private val config: Config) : AutoCloseable {
             sampleCallbackOf(callback::run), onClose,
             history, recovery, timeout, options.subscriberDetection, throwZError0, throwZError
         )
-        val subscriber = AdvancedSubscriber(keyExpr, receiver, handle)
+        val subscriber = wrap(handle)
         track(subscriber.declaration)
         return subscriber
     }
