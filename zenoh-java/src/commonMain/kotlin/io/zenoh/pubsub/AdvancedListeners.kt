@@ -27,6 +27,10 @@ import io.zenoh.session.SessionDeclaration
 @Unstable
 data class Miss(val source: EntityGlobalId, val nb: Long) : ZenohType
 
+/** [matching] is true when at least one subscriber matches the publisher. */
+@Unstable
+data class MatchingStatus(val matching: Boolean) : ZenohType
+
 /** A listener for changes in an [AdvancedPublisher]'s matching status. */
 @Unstable
 sealed class MatchingListener(private val listener: JniMatchingListener) : SessionDeclaration, AutoCloseable {

@@ -24,7 +24,6 @@ import io.zenoh.ext.MissDetectionConfig;
 import io.zenoh.ext.RecoveryConfig;
 import io.zenoh.ext.RecoveryMode;
 import io.zenoh.handlers.Handler;
-import io.zenoh.handlers.MatchingHandler;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.liveliness.LivelinessSubscriberOptions;
 import io.zenoh.pubsub.AdvancedPublisherOptions;
@@ -35,6 +34,7 @@ import io.zenoh.pubsub.CallbackSampleMissListener;
 import io.zenoh.pubsub.HandlerAdvancedSubscriber;
 import io.zenoh.pubsub.HandlerMatchingListener;
 import io.zenoh.pubsub.HandlerSampleMissListener;
+import io.zenoh.pubsub.MatchingStatus;
 import io.zenoh.pubsub.Miss;
 import io.zenoh.pubsub.PublisherDeleteOptions;
 import io.zenoh.pubsub.PublisherPutOptions;
@@ -92,7 +92,7 @@ public class AdvancedPubSubTest {
              var publisher = session.declareAdvancedPublisher(declared, options)) {
             assertSame(declared, publisher.getKeyExpr());
             assertEquals(options.getEncoding(), publisher.getEncoding());
-            assertTrue(publisher.getMatchingStatus());
+            assertTrue(publisher.getMatchingStatus().getMatching());
             publisher.put("first");
             var first = next(subscriber.getReceiver()).orElseThrow();
             assertEquals(ZBytes.from("first"), first.getPayload());
@@ -196,14 +196,14 @@ public class AdvancedPubSubTest {
         options.setSampleMissDetection(new MissDetectionConfig(
                 new HeartbeatMode.SporadicHeartbeat(Duration.ofMillis(250))));
         var publisher = session.declareAdvancedPublisher(key, options);
-        assertFalse(publisher.getMatchingStatus());
+        assertFalse(publisher.getMatchingStatus().getMatching());
         var matching = publisher.declareMatchingListener();
-        var changes = new LinkedBlockingQueue<Boolean>();
+        var changes = new LinkedBlockingQueue<MatchingStatus>();
         publisher.declareBackgroundMatchingListener(changes::add);
         var subscriber = session.declareAdvancedSubscriber(key);
-        assertEquals(Optional.of(true), next(matching.getReceiver()));
-        assertTrue(next(changes));
-        assertTrue(publisher.getMatchingStatus());
+        assertTrue(next(matching.getReceiver()).orElseThrow().getMatching());
+        assertTrue(next(changes).getMatching());
+        assertTrue(publisher.getMatchingStatus().getMatching());
 
         var discovery = new LivelinessSubscriberOptions(true);
         var detector = subscriber.declareDetectPublishersSubscriber(discovery);
@@ -219,8 +219,8 @@ public class AdvancedPubSubTest {
         assertFalse(detector.isValid());
         assertEquals(Optional.empty(), next(detector.getReceiver()));
         assertEquals(Optional.empty(), next(background.receiver()));
-        assertFalse(next(changes));
-        assertFalse(publisher.getMatchingStatus());
+        assertFalse(next(changes).getMatching());
+        assertFalse(publisher.getMatchingStatus().getMatching());
         publisher.close();
     }
 
@@ -271,7 +271,7 @@ public class AdvancedPubSubTest {
     @Test
     public void callbackDeclarationsHaveNoReceiver() throws Exception {
         var samples = new LinkedBlockingQueue<Sample>();
-        var changes = new LinkedBlockingQueue<Boolean>();
+        var changes = new LinkedBlockingQueue<MatchingStatus>();
         try (var publisher = session.declareAdvancedPublisher(key);
              CallbackMatchingListener matching = publisher.declareMatchingListener(changes::add);
              CallbackAdvancedSubscriber subscriber = session.declareAdvancedSubscriber(key, samples::add);
@@ -279,12 +279,12 @@ public class AdvancedPubSubTest {
             assertThrows(NoSuchMethodException.class, () -> subscriber.getClass().getMethod("getReceiver"));
             assertThrows(NoSuchMethodException.class, () -> matching.getClass().getMethod("getReceiver"));
             assertThrows(NoSuchMethodException.class, () -> misses.getClass().getMethod("getReceiver"));
-            assertTrue(next(changes));
+            assertTrue(next(changes).getMatching());
             publisher.put("callback");
             assertEquals(ZBytes.from("callback"), next(samples).getPayload());
             subscriber.close();
             assertFalse(misses.isValid());
-            assertFalse(next(changes));
+            assertFalse(next(changes).getMatching());
         }
     }
 
@@ -299,7 +299,7 @@ public class AdvancedPubSubTest {
         subscriber.declareBackgroundSampleMissListener(background);
         var publisher = session.declareAdvancedPublisher(key);
         var matching = publisher.declareMatchingListener();
-        assertEquals(Optional.of(true), next(matching.getReceiver()));
+        assertTrue(next(matching.getReceiver()).orElseThrow().getMatching());
         publisher.put(ZBytes.from("test"));
         assertEquals(ZBytes.from("test"), next(handler.receiver()).orElseThrow().getPayload());
 
@@ -313,9 +313,17 @@ public class AdvancedPubSubTest {
         assertFalse(misses.isValid());
         assertEquals(Optional.empty(), next(handler.receiver()));
         assertEquals(Optional.empty(), next(misses.getReceiver()));
+        // The last subscriber can disappear before the matching listener closes.
+        var event = next(matching.getReceiver());
+        if (event.isPresent()) {
+            assertFalse(event.get().getMatching());
+            event = next(matching.getReceiver());
+        }
+        assertEquals(Optional.empty(), event);
         assertEquals(Optional.empty(), next(background.receiver()));
         assertTrue(handler.receiver().isEmpty());
         assertTrue(misses.getReceiver().isEmpty());
+        assertTrue(matching.getReceiver().isEmpty());
         assertTrue(background.receiver().isEmpty());
         assertThrows(ZError.class, () -> publisher.put("closed"));
         assertThrows(ZError.class, publisher::delete);
@@ -329,23 +337,25 @@ public class AdvancedPubSubTest {
 
     @Test
     public void matchingHandlerReceivesChangesAndClosesWithPublisher() throws Exception {
-        var changes = new LinkedBlockingQueue<Optional<Boolean>>();
-        var handler = new MatchingHandler<BlockingQueue<Optional<Boolean>>>() {
-            public void handle(boolean matching) { changes.add(Optional.of(matching)); }
-            public BlockingQueue<Optional<Boolean>> receiver() { return changes; }
-            public void onClose() { changes.add(Optional.empty()); }
-        };
+        var handler = new RecordingHandler<MatchingStatus>();
+        var background = new RecordingHandler<MatchingStatus>();
         try (var subscriber = session.declareSubscriber(key);
              var publisher = session.declareAdvancedPublisher(key)) {
-            HandlerMatchingListener<BlockingQueue<Optional<Boolean>>> listener =
+            HandlerMatchingListener<BlockingQueue<Optional<MatchingStatus>>> listener =
                     publisher.declareMatchingListener(handler);
-            assertSame(changes, listener.getReceiver());
-            assertEquals(Optional.of(true), next(changes));
+            publisher.declareBackgroundMatchingListener(background);
+            assertSame(handler.receiver(), listener.getReceiver());
+            var status = publisher.getMatchingStatus();
+            assertTrue(status.getMatching());
+            assertEquals(status, next(listener.getReceiver()).orElseThrow());
+            assertEquals(status, next(background.receiver()).orElseThrow());
             publisher.close();
             assertFalse(listener.isValid());
-            assertEquals(Optional.empty(), next(changes));
+            assertEquals(Optional.empty(), next(handler.receiver()));
+            assertEquals(Optional.empty(), next(background.receiver()));
             listener.close();
-            assertTrue(changes.isEmpty());
+            assertTrue(handler.receiver().isEmpty());
+            assertTrue(background.receiver().isEmpty());
         }
     }
 
@@ -403,18 +413,18 @@ public class AdvancedPubSubTest {
             assertSame(missHandler.receiver(), handledMisses.getReceiver());
             var reported = new LinkedBlockingQueue<Miss>();
             reporting.declareBackgroundSampleMissListener(reported::add);
-            assertEquals(Optional.of(true), next(matches.getReceiver()));
+            assertTrue(next(matches.getReceiver()).orElseThrow().getMatching());
             publisher.put("before");
             assertEquals(ZBytes.from("before"), next(reporting.getReceiver()).orElseThrow().getPayload());
             assertEquals(ZBytes.from("before"), next(recovering.getReceiver()).orElseThrow().getPayload());
             assertEquals(ZBytes.from("before"), next(listening.getReceiver()).orElseThrow().getPayload());
 
             router.close();
-            assertEquals(Optional.of(false), next(matches.getReceiver()));
+            assertFalse(next(matches.getReceiver()).orElseThrow().getMatching());
             publisher.put("missed");
 
             try (var reconnected = Zenoh.open(routerConfig)) {
-                assertEquals(Optional.of(true), next(matches.getReceiver()));
+                assertTrue(next(matches.getReceiver()).orElseThrow().getMatching());
                 assertEquals(ZBytes.from("missed"), next(recovering.getReceiver()).orElseThrow().getPayload());
                 assertEquals(ZBytes.from("missed"), next(listening.getReceiver()).orElseThrow().getPayload());
                 publisher.put("after");

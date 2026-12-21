@@ -26,12 +26,14 @@ import io.zenoh.bytes.jniSel
 import io.zenoh.exceptions.ZError
 import io.zenoh.exceptions.throwZError
 import io.zenoh.exceptions.throwZError0
-import io.zenoh.handlers.MatchingCallback
-import io.zenoh.handlers.MatchingHandler
+import io.zenoh.handlers.BlockingQueueHandler
+import io.zenoh.handlers.Callback
+import io.zenoh.handlers.Handler
 import io.zenoh.jni.VoidCallback
 import io.zenoh.jni.pubsub.AdvancedPublisher as JniAdvancedPublisher
 import io.zenoh.jni.pubsub.MatchingListener as JniMatchingListener
 import io.zenoh.keyexpr.KeyExpr
+import io.zenoh.matchingStatusCallbackOf
 import io.zenoh.qos.QoS
 import io.zenoh.session.SessionDeclaration
 import java.util.Optional
@@ -95,43 +97,46 @@ class AdvancedPublisher internal constructor(
 
     /** Whether at least one subscriber currently matches this publisher. */
     @Throws(ZError::class)
-    fun getMatchingStatus(): Boolean = publisher.matchingStatus(throwZError0, throwZError)
+    fun getMatchingStatus(): MatchingStatus = MatchingStatus(publisher.matchingStatus(throwZError0, throwZError))
 
     /** Queue matching changes, followed by an empty Optional when the listener closes. */
     @Throws(ZError::class)
-    fun declareMatchingListener(): HandlerMatchingListener<BlockingQueue<Optional<Boolean>>> {
-        val queue = LinkedBlockingDeque<Optional<Boolean>>()
-        val listener = listen({ queue.add(Optional.of(it)) }, { queue.add(Optional.empty()) })
-        return HandlerMatchingListener(listener, queue)
-    }
+    fun declareMatchingListener(): HandlerMatchingListener<BlockingQueue<Optional<MatchingStatus>>> =
+        declareMatchingListener(BlockingQueueHandler(LinkedBlockingDeque()))
 
     /** Invoke [callback] when the matching status changes. */
     @Throws(ZError::class)
-    fun declareMatchingListener(callback: MatchingCallback): CallbackMatchingListener =
+    fun declareMatchingListener(callback: Callback<MatchingStatus>): CallbackMatchingListener =
         CallbackMatchingListener(listen(callback))
 
     /** Send matching changes to [handler] and notify it when the listener closes. */
     @Throws(ZError::class)
-    fun <R> declareMatchingListener(handler: MatchingHandler<R>): HandlerMatchingListener<R> {
+    fun <R> declareMatchingListener(handler: Handler<MatchingStatus, R>): HandlerMatchingListener<R> {
         val receiver = handler.receiver()
         return HandlerMatchingListener(listen(handler::handle, handler::onClose), receiver)
     }
 
-    private fun listen(callback: MatchingCallback, onClose: VoidCallback = VoidCallback {}): JniMatchingListener {
-        val listener = publisher.declareMatchingListener(callback::run, onClose, throwZError0, throwZError)
+    private fun listen(callback: Callback<MatchingStatus>, onClose: VoidCallback = VoidCallback {}): JniMatchingListener {
+        val listener = publisher.declareMatchingListener(
+            matchingStatusCallbackOf(callback::run), onClose, throwZError0, throwZError
+        )
         return declaration.track(listener)
     }
 
     /** Receive matching changes until this publisher closes. */
     @Throws(ZError::class)
-    fun declareBackgroundMatchingListener(callback: MatchingCallback) {
-        publisher.declareBackgroundMatchingListener(callback::run, {}, throwZError0, throwZError)
+    fun declareBackgroundMatchingListener(callback: Callback<MatchingStatus>) {
+        publisher.declareBackgroundMatchingListener(
+            matchingStatusCallbackOf(callback::run), {}, throwZError0, throwZError
+        )
     }
 
-    /** Receive matching changes until this publisher closes, then call [MatchingHandler.onClose]. */
+    /** Receive matching changes until this publisher closes, then call [Handler.onClose]. */
     @Throws(ZError::class)
-    fun <R> declareBackgroundMatchingListener(handler: MatchingHandler<R>) {
-        publisher.declareBackgroundMatchingListener(handler::handle, handler::onClose, throwZError0, throwZError)
+    fun <R> declareBackgroundMatchingListener(handler: Handler<MatchingStatus, R>) {
+        publisher.declareBackgroundMatchingListener(
+            matchingStatusCallbackOf(handler::handle), handler::onClose, throwZError0, throwZError
+        )
     }
 
     fun isValid(): Boolean = !publisher.isClosed()

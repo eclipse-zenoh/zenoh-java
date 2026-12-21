@@ -72,8 +72,8 @@ public class ZAdvancedPub implements Callable<Integer> {
 
         try (var session = Zenoh.open(config);
              var publisher = session.declareAdvancedPublisher(KeyExpr.tryFrom(key), options)) {
-            publisher.declareBackgroundMatchingListener(matching ->
-                    System.out.println("Matching subscribers present: " + matching));
+            publisher.declareBackgroundMatchingListener(status ->
+                    System.out.println("Matching subscribers present: " + status.getMatching()));
             var put = new PublisherPutOptions();
             if (attachment != null) {
                 put.setAttachment(attachment);
