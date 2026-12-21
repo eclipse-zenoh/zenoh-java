@@ -20,7 +20,7 @@ import io.zenoh.exceptions.ZError;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.pubsub.Publisher;
 import io.zenoh.pubsub.PublisherOptions;
-import io.zenoh.pubsub.PutOptions;
+import io.zenoh.pubsub.PublisherPutOptions;
 import io.zenoh.qos.CongestionControl;
 import io.zenoh.qos.Reliability;
 import picocli.CommandLine;
@@ -63,7 +63,7 @@ public class ZPub implements Callable<Integer> {
                 String payload = String.format("[%4d] %s", idx, value);
                 System.out.println("Putting Data ('" + keyExpr + "': '" + payload + "')...");
                 if (attachment != null) {
-                    PutOptions putOptions = new PutOptions();
+                    PublisherPutOptions putOptions = new PublisherPutOptions();
                     putOptions.setAttachment(attachment);
                     publisher.put(payload, putOptions);
                 } else {

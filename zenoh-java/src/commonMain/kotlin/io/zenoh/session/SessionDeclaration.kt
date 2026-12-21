@@ -17,8 +17,7 @@ package io.zenoh.session
 /**
  * Session declaration.
  *
- * A session declaration is either a [io.zenoh.pubsub.Publisher],
- * a [io.zenoh.pubsub.Subscriber] or a [io.zenoh.query.Queryable] declared from a [io.zenoh.Session].
+ * A resource declared on a [io.zenoh.Session] or one of its publishers or subscribers.
  */
 interface SessionDeclaration {
 

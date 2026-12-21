@@ -108,6 +108,37 @@ or
 java -jar ZSub.jar -k demo/example/test
 ```
 
+### ZAdvancedPub and ZAdvancedSub
+
+Start the publisher and let it publish a few numbered samples. It publishes
+once per second on `demo/example/zenoh-java-pub`, caches the latest sample
+and sends a heartbeat every 500 ms.
+
+```bash
+java -jar ZAdvancedPub.jar
+```
+
+In another terminal, start the subscriber. It requests the cached sample and
+continues with live samples. It uses heartbeats to request missing samples and
+reports any gaps it cannot recover.
+
+```bash
+java -jar ZAdvancedSub.jar
+```
+
+Both examples use the unstable Advanced Pub/Sub API. Try these options to
+explore how it works.
+
+- On the publisher, `-i` or `--history` sets the number of cached samples
+  (default 1). Use `-v`, `--value`, `-p` or `--payload` to change the message.
+- Add `--add-matching-listener` to the publisher to see when the first
+  subscriber matches and the last one leaves.
+- Add `--detect-publishers` to the subscriber to see existing publishers
+  and subsequent arrivals and departures.
+- The subscriber uses a blocking queue by default. Try `--receiver callback`
+  or `--receiver handler` to receive the same samples through a callback or
+  a custom handler.
+
 ### ZGet
 
 Sends a query message for a selector.

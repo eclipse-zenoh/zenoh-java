@@ -22,7 +22,7 @@ import io.zenoh.qos.QoS
 import io.zenoh.qos.Reliability
 
 /**
- * Options for delete operations.
+ * Options for [io.zenoh.Session.delete]. For a declared publisher, use [PublisherDeleteOptions].
  *
  * @param reliability The [Reliability] desired.
  * @param attachment Optional attachment for the delete operation.
