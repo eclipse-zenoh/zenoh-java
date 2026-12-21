@@ -21,7 +21,7 @@ import io.zenoh.ext.HeartbeatMode;
 import io.zenoh.ext.MissDetectionConfig;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.pubsub.AdvancedPublisherOptions;
-import io.zenoh.pubsub.PutOptions;
+import io.zenoh.pubsub.PublisherPutOptions;
 import picocli.CommandLine;
 
 import java.time.Duration;
@@ -74,7 +74,7 @@ public class ZAdvancedPub implements Callable<Integer> {
              var publisher = session.declareAdvancedPublisher(KeyExpr.tryFrom(key), options)) {
             publisher.declareBackgroundMatchingListener(matching ->
                     System.out.println("Matching subscribers present: " + matching));
-            var put = new PutOptions();
+            var put = new PublisherPutOptions();
             if (attachment != null) {
                 put.setAttachment(attachment);
             }

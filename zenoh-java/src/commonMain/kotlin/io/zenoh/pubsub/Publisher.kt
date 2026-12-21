@@ -84,36 +84,52 @@ class Publisher internal constructor(
     /** Get the priority of the written data. */
     fun priority() = priority
 
-    /** Performs a PUT operation on the specified [keyExpr] with the specified [payload]. */
+    /** Publish bytes using the publisher's encoding. */
     @Throws(ZError::class)
-    fun put(payload: IntoZBytes) {
-        // No per-call encoding: the publisher's default encoding — set
-        // NATIVELY at declare time — applies, so no encoding data crosses.
-        performPut(payload, null, null)
-    }
+    fun put(payload: IntoZBytes) = performPut(payload, null, null)
 
-    /** Performs a PUT operation on the specified [keyExpr] with the specified [payload]. */
+    /** Publish bytes with an optional encoding override and attachment. */
     @Throws(ZError::class)
-    fun put(payload: IntoZBytes, options: PutOptions) {
+    fun put(payload: IntoZBytes, options: PublisherPutOptions) =
         performPut(payload, options.encoding, options.attachment)
-    }
 
-    /** Performs a PUT operation on the specified [keyExpr] with the specified [payload]. */
+    /** Publish a UTF-8 string using the publisher's encoding. */
     @Throws(ZError::class)
     fun put(payload: String) = put(ZBytes.from(payload))
 
-    /** Performs a PUT operation on the specified [keyExpr] with the specified [payload]. */
+    /** Publish a UTF-8 string with an optional encoding override and attachment. */
     @Throws(ZError::class)
-    fun put(payload: String, options: PutOptions) = put(ZBytes.from(payload), options)
+    fun put(payload: String, options: PublisherPutOptions) = put(ZBytes.from(payload), options)
 
-    /**
-     * Performs a DELETE operation on the specified [keyExpr]
-     */
-    @JvmOverloads
+    /** Publish a deletion without an attachment. */
     @Throws(ZError::class)
-    fun delete(options: DeleteOptions = DeleteOptions()) {
+    fun delete() = performDelete(null)
+
+    /** Publish a deletion with an optional attachment. */
+    @Throws(ZError::class)
+    fun delete(options: PublisherDeleteOptions) = performDelete(options.attachment)
+
+    /** Only encoding and attachment apply. QoS and reliability come from the publisher declaration. */
+    @Deprecated("Use put(payload, PublisherPutOptions) instead.")
+    @Throws(ZError::class)
+    fun put(payload: IntoZBytes, options: PutOptions) =
+        performPut(payload, options.encoding, options.attachment)
+
+    /** Only encoding and attachment apply. QoS and reliability come from the publisher declaration. */
+    @Deprecated("Use put(payload, PublisherPutOptions) instead.")
+    @Throws(ZError::class)
+    fun put(payload: String, options: PutOptions) =
+        performPut(ZBytes.from(payload), options.encoding, options.attachment)
+
+    // Keep the default argument for existing Kotlin binaries that call delete$default.
+    /** Only attachment applies. QoS and reliability come from the publisher declaration. */
+    @Deprecated("Use delete(PublisherDeleteOptions) instead.")
+    @Throws(ZError::class)
+    fun delete(options: DeleteOptions = DeleteOptions()) = performDelete(options.attachment)
+
+    private fun performDelete(attachment: IntoZBytes?) {
         val p = zPublisher ?: throw publisherNotValid
-        p.delete(options.attachment?.into()?.bytes, throwZError0, throwZError)
+        p.delete(attachment?.into()?.bytes, throwZError0, throwZError)
     }
 
     /**

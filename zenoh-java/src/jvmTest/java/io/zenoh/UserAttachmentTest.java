@@ -17,7 +17,8 @@ package io.zenoh;
 import io.zenoh.exceptions.ZError;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.bytes.ZBytes;
-import io.zenoh.pubsub.DeleteOptions;
+import io.zenoh.pubsub.PublisherDeleteOptions;
+import io.zenoh.pubsub.PublisherPutOptions;
 import io.zenoh.pubsub.PutOptions;
 import io.zenoh.pubsub.Subscriber;
 import io.zenoh.query.GetOptions;
@@ -84,7 +85,7 @@ public class UserAttachmentTest {
         Subscriber subscriber =
                 session.declareSubscriber(keyExpr, sample -> receivedSample[0] = sample);
 
-        var putOptions = new PutOptions();
+        var putOptions = new PublisherPutOptions();
         putOptions.setAttachment(attachment);
         publisher.put(payload, putOptions);
 
@@ -119,7 +120,7 @@ public class UserAttachmentTest {
         Subscriber subscriber =
                 session.declareSubscriber(keyExpr, sample -> receivedSample[0] = sample);
 
-        var deleteOptions = new DeleteOptions();
+        var deleteOptions = new PublisherDeleteOptions();
         deleteOptions.setAttachment(attachment);
         publisher.delete(deleteOptions);
 

@@ -55,29 +55,42 @@ class AdvancedPublisher internal constructor(
     fun congestionControl() = qos.congestionControl
     fun priority() = qos.priority
 
-    /** Publish bytes with an optional encoding override and attachment. */
-    @JvmOverloads
+    /** Publish bytes using the publisher's encoding. */
     @Throws(ZError::class)
-    fun put(payload: IntoZBytes, options: PutOptions? = null) {
-        val encodingOverride = options?.encoding
+    fun put(payload: IntoZBytes) = performPut(payload, null, null)
+
+    /** Publish bytes with an optional encoding override and attachment. */
+    @Throws(ZError::class)
+    fun put(payload: IntoZBytes, options: PublisherPutOptions) =
+        performPut(payload, options.encoding, options.attachment)
+
+    /** Publish a UTF-8 string using the publisher's encoding. */
+    @Throws(ZError::class)
+    fun put(payload: String) = put(ZBytes.from(payload))
+
+    /** Publish a UTF-8 string with an optional encoding override and attachment. */
+    @Throws(ZError::class)
+    fun put(payload: String, options: PublisherPutOptions) = put(ZBytes.from(payload), options)
+
+    /** Publish a deletion without an attachment. */
+    @Throws(ZError::class)
+    fun delete() = performDelete(null)
+
+    /** Publish a deletion with an optional attachment. */
+    @Throws(ZError::class)
+    fun delete(options: PublisherDeleteOptions) = performDelete(options.attachment)
+
+    private fun performPut(payload: IntoZBytes, encoding: Encoding?, attachment: IntoZBytes?) {
         publisher.put(
             payload.into().bytes,
-            encodingOverride.jniSel, encodingOverride.jniId, encodingOverride.jniSchema, encodingOverride.jniHandle,
-            options?.attachment?.into()?.bytes,
+            encoding.jniSel, encoding.jniId, encoding.jniSchema, encoding.jniHandle,
+            attachment?.into()?.bytes,
             throwZError0, throwZError
         )
     }
 
-    /** Publish a UTF-8 string using the publisher's encoding unless overridden. */
-    @JvmOverloads
-    @Throws(ZError::class)
-    fun put(payload: String, options: PutOptions? = null) = put(ZBytes.from(payload), options)
-
-    /** Publish a deletion, optionally carrying an attachment. */
-    @JvmOverloads
-    @Throws(ZError::class)
-    fun delete(options: DeleteOptions = DeleteOptions()) {
-        publisher.delete(options.attachment?.into()?.bytes, throwZError0, throwZError)
+    private fun performDelete(attachment: IntoZBytes?) {
+        publisher.delete(attachment?.into()?.bytes, throwZError0, throwZError)
     }
 
     /** Whether at least one subscriber currently matches this publisher. */

@@ -4,9 +4,10 @@ import io.zenoh.bytes.ZBytes;
 import io.zenoh.exceptions.ZError;
 import io.zenoh.keyexpr.KeyExpr;
 import io.zenoh.bytes.Encoding;
+import io.zenoh.pubsub.DeleteOptions;
 import io.zenoh.pubsub.PublisherOptions;
+import io.zenoh.pubsub.PublisherPutOptions;
 import io.zenoh.pubsub.PutOptions;
-import io.zenoh.qos.QoS;
 import io.zenoh.qos.Reliability;
 import io.zenoh.sample.SampleKind;
 import io.zenoh.pubsub.Publisher;
@@ -67,7 +68,7 @@ public class PublisherTest {
 
         testPayloads.forEach(value -> {
             try {
-                var putOptions = new PutOptions();
+                var putOptions = new PublisherPutOptions();
                 putOptions.setEncoding(value.getSecond());
                 publisher.put(value.getFirst(), putOptions);
             } catch (ZError e) {
@@ -81,6 +82,25 @@ public class PublisherTest {
             assertEquals(testPayloads.get(index).getFirst(), sample.getPayload());
             assertEquals(testPayloads.get(index).getSecond(), sample.getEncoding());
         }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void legacyOptionsStillForwardEncodingAndAttachments() throws ZError {
+        var put = new PutOptions();
+        put.setEncoding(Encoding.TEXT_JSON);
+        put.setAttachment("metadata");
+        publisher.put("1", put);
+        publisher.put(ZBytes.from("2"), put);
+        publisher.delete(new DeleteOptions().setAttachment("removed"));
+
+        assertEquals(3, receivedSamples.size());
+        for (int i = 0; i < 2; i++) {
+            assertEquals(Encoding.TEXT_JSON, receivedSamples.get(i).getEncoding());
+            assertEquals(ZBytes.from("metadata"), receivedSamples.get(i).getAttachment());
+        }
+        assertEquals(SampleKind.DELETE, receivedSamples.get(2).getKind());
+        assertEquals(ZBytes.from("removed"), receivedSamples.get(2).getAttachment());
     }
 
     @Test

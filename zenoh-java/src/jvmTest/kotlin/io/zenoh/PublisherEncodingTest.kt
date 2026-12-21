@@ -18,7 +18,7 @@ import io.zenoh.bytes.Encoding
 import io.zenoh.bytes.ZBytes
 import io.zenoh.keyexpr.KeyExpr
 import io.zenoh.pubsub.PublisherOptions
-import io.zenoh.pubsub.PutOptions
+import io.zenoh.pubsub.PublisherPutOptions
 import io.zenoh.sample.Sample
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -27,7 +27,7 @@ import org.junit.Test
  * End-to-end test of the publisher's **default encoding**: set natively once
  * at declare time ([PublisherOptions.encoding]), applied by zenoh itself to
  * every plain `put` — which crosses **no encoding data at all** — and
- * overridden per call via [PutOptions.encoding].
+ * overridden per call via [PublisherPutOptions.encoding].
  */
 class PublisherEncodingTest {
 
@@ -47,7 +47,7 @@ class PublisherEncodingTest {
         // Plain put: NO encoding crosses — the native publisher default applies.
         publisher.put(ZBytes.from("default"))
         // Per-put override still works.
-        val putOptions = PutOptions()
+        val putOptions = PublisherPutOptions()
         putOptions.encoding = Encoding.TEXT_PLAIN
         publisher.put(ZBytes.from("override"), putOptions)
         Thread.sleep(500)

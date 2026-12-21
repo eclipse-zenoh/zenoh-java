@@ -32,12 +32,12 @@ import io.zenoh.pubsub.AdvancedSubscriberOptions;
 import io.zenoh.pubsub.CallbackAdvancedSubscriber;
 import io.zenoh.pubsub.CallbackMatchingListener;
 import io.zenoh.pubsub.CallbackSampleMissListener;
-import io.zenoh.pubsub.DeleteOptions;
 import io.zenoh.pubsub.HandlerAdvancedSubscriber;
 import io.zenoh.pubsub.HandlerMatchingListener;
 import io.zenoh.pubsub.HandlerSampleMissListener;
 import io.zenoh.pubsub.Miss;
-import io.zenoh.pubsub.PutOptions;
+import io.zenoh.pubsub.PublisherDeleteOptions;
+import io.zenoh.pubsub.PublisherPutOptions;
 import io.zenoh.qos.CongestionControl;
 import io.zenoh.qos.Priority;
 import io.zenoh.sample.Sample;
@@ -101,15 +101,23 @@ public class AdvancedPubSubTest {
             assertEquals(CongestionControl.BLOCK, first.getCongestionControl());
             assertTrue(first.getExpress());
 
-            var put = new PutOptions();
+            var put = new PublisherPutOptions();
             put.setEncoding(Encoding.TEXT_JSON);
             put.setAttachment("metadata");
             publisher.put(ZBytes.from("{}"), put);
             var second = next(subscriber.getReceiver()).orElseThrow();
             assertEquals(Encoding.TEXT_JSON, second.getEncoding());
             assertEquals(ZBytes.from("metadata"), second.getAttachment());
+            assertEquals(Priority.DATA_HIGH, second.getPriority());
+            assertEquals(CongestionControl.BLOCK, second.getCongestionControl());
+            assertTrue(second.getExpress());
 
-            var delete = new DeleteOptions();
+            publisher.put("third", new PublisherPutOptions().setAttachment("only"));
+            var third = next(subscriber.getReceiver()).orElseThrow();
+            assertEquals(options.getEncoding(), third.getEncoding());
+            assertEquals(ZBytes.from("only"), third.getAttachment());
+
+            var delete = new PublisherDeleteOptions();
             delete.setAttachment("removed");
             publisher.delete(delete);
             var removed = next(subscriber.getReceiver()).orElseThrow();
@@ -125,6 +133,15 @@ public class AdvancedPubSubTest {
             assertEquals(ZBytes.from("ordinary"), next(samples).getPayload());
         }
         session.undeclare(declared);
+    }
+
+    @Test
+    public void advancedPublisherRejectsNullOptions() throws ZError {
+        try (var publisher = session.declareAdvancedPublisher(key)) {
+            assertThrows(NullPointerException.class, () -> publisher.put("data", null));
+            assertThrows(NullPointerException.class, () -> publisher.put(ZBytes.from("data"), null));
+            assertThrows(NullPointerException.class, () -> publisher.delete(null));
+        }
     }
 
     @Test

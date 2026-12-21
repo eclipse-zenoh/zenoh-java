@@ -20,7 +20,7 @@ import io.zenoh.bytes.ZBytes
 import io.zenoh.qos.*
 
 /**
- * Options for the PUT operations.
+ * Options for [io.zenoh.Session.put]. For a declared publisher, use [PublisherPutOptions].
  *
  * @param encoding The encoding of the payload.
  * @param reliability The desired reliability.
