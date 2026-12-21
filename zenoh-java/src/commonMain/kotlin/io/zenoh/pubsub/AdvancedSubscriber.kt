@@ -27,6 +27,7 @@ import io.zenoh.jni.pubsub.AdvancedSubscriber as JniAdvancedSubscriber
 import io.zenoh.jni.pubsub.SampleMissListener as JniSampleMissListener
 import io.zenoh.jni.pubsub.Subscriber as JniSubscriber
 import io.zenoh.keyexpr.KeyExpr
+import io.zenoh.liveliness.LivelinessSubscriberOptions
 import io.zenoh.sample.Sample
 import io.zenoh.sampleCallbackOf
 import io.zenoh.sampleMissCallbackOf
@@ -92,47 +93,59 @@ sealed class AdvancedSubscriber(
 
     /**
      * Queue discovery events for publishers advertising themselves. A PUT announces a
-     * publisher and a DELETE reports its departure. Set [history] to include existing publishers.
+     * publisher and a DELETE reports its departure. Enable [LivelinessSubscriberOptions.history]
+     * to include publishers already present when discovery starts.
      */
     @JvmOverloads
     @Throws(ZError::class)
-    fun declareDetectPublishersSubscriber(history: Boolean = false): HandlerSubscriber<BlockingQueue<Optional<Sample>>> =
-        declareDetectPublishersSubscriber(BlockingQueueHandler(LinkedBlockingDeque()), history)
+    fun declareDetectPublishersSubscriber(
+        options: LivelinessSubscriberOptions = LivelinessSubscriberOptions()
+    ): HandlerSubscriber<BlockingQueue<Optional<Sample>>> =
+        declareDetectPublishersSubscriber(BlockingQueueHandler(LinkedBlockingDeque()), options)
 
     /** Report publisher arrivals and departures, optionally including existing publishers. */
     @JvmOverloads
     @Throws(ZError::class)
-    fun declareDetectPublishersSubscriber(callback: Callback<Sample>, history: Boolean = false): CallbackSubscriber =
-        CallbackSubscriber(keyExpr, detectPublishers(callback, {}, history))
+    fun declareDetectPublishersSubscriber(
+        callback: Callback<Sample>, options: LivelinessSubscriberOptions = LivelinessSubscriberOptions()
+    ): CallbackSubscriber = CallbackSubscriber(keyExpr, detectPublishers(callback, {}, options))
 
     /** Deliver publisher discovery events to [handler] until either subscription closes. */
     @JvmOverloads
     @Throws(ZError::class)
-    fun <T> declareDetectPublishersSubscriber(handler: Handler<Sample, T>, history: Boolean = false): HandlerSubscriber<T> {
+    fun <T> declareDetectPublishersSubscriber(
+        handler: Handler<Sample, T>, options: LivelinessSubscriberOptions = LivelinessSubscriberOptions()
+    ): HandlerSubscriber<T> {
         val receiver = handler.receiver()
-        val detector = detectPublishers(handler::handle, handler::onClose, history)
+        val detector = detectPublishers(handler::handle, handler::onClose, options)
         return HandlerSubscriber(keyExpr, detector, receiver)
     }
 
     /** Detect publishers in the background until this advanced subscriber closes. */
     @JvmOverloads
     @Throws(ZError::class)
-    fun declareBackgroundDetectPublishersSubscriber(callback: Callback<Sample>, history: Boolean = false) {
-        detectPublishers(callback, {}, history)
+    fun declareBackgroundDetectPublishersSubscriber(
+        callback: Callback<Sample>, options: LivelinessSubscriberOptions = LivelinessSubscriberOptions()
+    ) {
+        detectPublishers(callback, {}, options)
     }
 
     /** Detect publishers until this advanced subscriber closes, then call [Handler.onClose]. */
     @JvmOverloads
     @Throws(ZError::class)
-    fun <T> declareBackgroundDetectPublishersSubscriber(handler: Handler<Sample, T>, history: Boolean = false) {
-        detectPublishers(handler::handle, handler::onClose, history)
+    fun <T> declareBackgroundDetectPublishersSubscriber(
+        handler: Handler<Sample, T>, options: LivelinessSubscriberOptions = LivelinessSubscriberOptions()
+    ) {
+        detectPublishers(handler::handle, handler::onClose, options)
     }
 
-    private fun detectPublishers(callback: Callback<Sample>, onClose: VoidCallback, history: Boolean): JniSubscriber {
+    private fun detectPublishers(
+        callback: Callback<Sample>, onClose: VoidCallback, options: LivelinessSubscriberOptions
+    ): JniSubscriber {
         // Native discovery creates a separate session-level liveliness subscription.
         // Retain its handle even in background mode so it ends with this subscriber.
         val detector = subscriber.declareDetectPublishersSubscriber(
-            sampleCallbackOf(callback::run), onClose, history, throwZError0, throwZError
+            sampleCallbackOf(callback::run), onClose, options.history, throwZError0, throwZError
         )
         return declaration.track(detector)
     }

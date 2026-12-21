@@ -26,6 +26,7 @@ import io.zenoh.ext.RecoveryMode;
 import io.zenoh.handlers.Handler;
 import io.zenoh.handlers.MatchingHandler;
 import io.zenoh.keyexpr.KeyExpr;
+import io.zenoh.liveliness.LivelinessSubscriberOptions;
 import io.zenoh.pubsub.AdvancedPublisherOptions;
 import io.zenoh.pubsub.AdvancedSubscriberOptions;
 import io.zenoh.pubsub.CallbackAdvancedSubscriber;
@@ -187,10 +188,11 @@ public class AdvancedPubSubTest {
         assertTrue(next(changes));
         assertTrue(publisher.getMatchingStatus());
 
-        var detector = subscriber.declareDetectPublishersSubscriber(true);
+        var discovery = new LivelinessSubscriberOptions(true);
+        var detector = subscriber.declareDetectPublishersSubscriber(discovery);
         assertEquals(SampleKind.PUT, next(detector.getReceiver()).orElseThrow().getKind());
         var background = new RecordingHandler<Sample>();
-        subscriber.declareBackgroundDetectPublishersSubscriber(background, true);
+        subscriber.declareBackgroundDetectPublishersSubscriber(background, discovery);
         assertEquals(SampleKind.PUT, next(background.receiver()).orElseThrow().getKind());
 
         matching.undeclare();
@@ -203,6 +205,31 @@ public class AdvancedPubSubTest {
         assertFalse(next(changes));
         assertFalse(publisher.getMatchingStatus());
         publisher.close();
+    }
+
+    @Test
+    public void discoveryOnlyReportsExistingPublishersWhenHistoryIsEnabled() throws Exception {
+        var options = new AdvancedPublisherOptions();
+        options.setPublisherDetection(true);
+        var history = new LivelinessSubscriberOptions(true);
+        var events = new LinkedBlockingQueue<Sample>();
+        var background = new LinkedBlockingQueue<Sample>();
+        var handler = new RecordingHandler<Sample>();
+        try (var publisher = session.declareAdvancedPublisher(key, options);
+             var subscriber = session.declareAdvancedSubscriber(key);
+             var live = subscriber.declareDetectPublishersSubscriber();
+             var callback = subscriber.declareDetectPublishersSubscriber(events::add, history);
+             var handled = subscriber.declareDetectPublishersSubscriber(handler, history)) {
+            subscriber.declareBackgroundDetectPublishersSubscriber(background::add, history);
+            assertEquals(SampleKind.PUT, next(events).getKind());
+            assertEquals(SampleKind.PUT, next(handled.getReceiver()).orElseThrow().getKind());
+            assertEquals(SampleKind.PUT, next(background).getKind());
+
+            publisher.close();
+            // Without history the first event is the departure, with no preceding PUT.
+            assertEquals(SampleKind.DELETE, next(live.getReceiver()).orElseThrow().getKind());
+            assertEquals(SampleKind.DELETE, next(events).getKind());
+        }
     }
 
     @Test

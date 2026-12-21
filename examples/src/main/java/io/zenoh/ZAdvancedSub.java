@@ -19,6 +19,7 @@ import io.zenoh.ext.HistoryConfig;
 import io.zenoh.ext.RecoveryConfig;
 import io.zenoh.ext.RecoveryMode;
 import io.zenoh.keyexpr.KeyExpr;
+import io.zenoh.liveliness.LivelinessSubscriberOptions;
 import io.zenoh.pubsub.AdvancedSubscriberOptions;
 import picocli.CommandLine;
 
@@ -63,8 +64,9 @@ public class ZAdvancedSub implements Callable<Integer> {
              var subscriber = session.declareAdvancedSubscriber(KeyExpr.tryFrom(key), options)) {
             subscriber.declareBackgroundSampleMissListener(miss ->
                     System.out.println("Missed " + miss.getNb() + " samples from " + miss.getSource()));
+            var discovery = new LivelinessSubscriberOptions(true);
             subscriber.declareBackgroundDetectPublishersSubscriber(event ->
-                    System.out.println("Publisher " + event.getKind() + " " + event.getKeyExpr()), true);
+                    System.out.println("Publisher " + event.getKind() + " " + event.getKeyExpr()), discovery);
 
             while (true) {
                 var received = subscriber.getReceiver().take();
